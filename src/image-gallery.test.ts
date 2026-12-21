@@ -5,7 +5,7 @@ import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { BookStackClient } from './bookstack-client.js';
-import { readImageSource } from './image-source.js';
+import { readImageSource, stagedImageSource } from './image-source.js';
 
 test('gallery uploads send authenticated multipart, list filters, snippets and safe failure status', async () => {
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64');
@@ -50,6 +50,7 @@ test('gallery uploads send authenticated multipart, list filters, snippets and s
     assert.equal(result.id, 3);
     assert.equal(result.content.markdown, '![pixel](thumb)');
     await client.createImage({ url: `${baseUrl}/pixel.png`, uploaded_to: 1 });
+    await client.createImage({ file: { bytes: png, fileName: 'pixel.png' }, uploaded_to: 1 });
     for (const upload of uploads) assert.deepEqual(upload, {
       authorization: 'Token user:secret', type: 'gallery', page: '1', filename: 'pixel.png', contentType: 'image/png', bytes: png
     });
@@ -74,6 +75,9 @@ test('gallery uploads send authenticated multipart, list filters, snippets and s
     await assert.rejects(readImageSource({ url: `${baseUrl}/pixel.png`, allowedHosts: [] }), /ALLOWED_HOSTS/);
     await assert.rejects(readImageSource({ url: `${baseUrl}/redirect.png`, allowedHosts: ['127.0.0.1'] }), /ALLOWED_HOSTS/);
     await assert.rejects(readImageSource({ url: 'file:///tmp/pixel.png' }), /HTTP/);
+    assert.equal(stagedImageSource({ bytes: png, fileName: 'chart.SVG' }).type, 'image/svg+xml');
+    assert.throws(() => stagedImageSource({ bytes: png, fileName: 'notes.txt' }), (error: any) => error.status === 415);
+    assert.throws(() => stagedImageSource({ bytes: Buffer.alloc(0), fileName: 'empty.png' }), (error: any) => error.status === 413);
   } finally {
     await new Promise<void>(resolve => api.close(() => resolve()));
     await rm(directory, { recursive: true, force: true });

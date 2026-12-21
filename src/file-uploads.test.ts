@@ -19,6 +19,8 @@ const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 interface Received { auth: string; name: string; uploaded_to: string; fileName: string; bytes: Buffer }
 const received: Received[] = [];
+interface ReceivedImage { uploaded_to: string; type: string; fileName: string; contentType: string; bytes: Buffer }
+const images: ReceivedImage[] = [];
 let rejectNext429 = 0;
 let api: Server;
 let server: ChildProcess;
@@ -47,6 +49,18 @@ before(async () => {
         return;
       }
       res.end(JSON.stringify({ id: received.length, name, uploaded_to: Number(form.get('uploaded_to')), extension: 'txt' }));
+      return;
+    }
+    if (req.method === 'POST' && req.url === '/api/image-gallery') {
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) chunks.push(chunk as Buffer);
+      const form = await new Response(Buffer.concat(chunks), { headers: { 'content-type': req.headers['content-type']! } }).formData();
+      const image = form.get('image') as File;
+      images.push({
+        uploaded_to: String(form.get('uploaded_to')), type: String(form.get('type')),
+        fileName: image.name, contentType: image.type, bytes: Buffer.from(await image.arrayBuffer())
+      });
+      res.end(JSON.stringify({ id: images.length, name: image.name, url: `https://wiki/uploads/${image.name}` }));
       return;
     }
     res.end(JSON.stringify({ data: [], total: 0 }));
@@ -149,6 +163,51 @@ test('a staged file is attached once, with its bytes intact', async () => {
       await sleep(20);
     }
     assert.deepEqual(await readdir(uploadDir), []);
+  } finally {
+    await client.close();
+  }
+});
+
+test('create_image uploads a staged image once, with its bytes and type intact', async () => {
+  const client = await session();
+  try {
+    const tool = (await client.listTools()).tools.find(t => t.name === 'create_image')!;
+    assert.ok('upload_id' in (tool.inputSchema.properties ?? {}));
+    const png = '\x89PNG\r\n\x1a\nsynthetic';
+    const slot = await stage(client, 'chart.png', png);
+    const before = images.length;
+    const created = await call(client, 'create_image', { uploaded_to: 9, upload_id: slot.upload_id, name: 'Chart' });
+    assert.equal(created.error, false, created.text);
+    assert.equal(created.json.url, 'https://wiki/uploads/chart.png');
+    const sent = images.slice(before);
+    assert.equal(sent.length, 1);
+    assert.deepEqual([sent[0].uploaded_to, sent[0].type, sent[0].fileName, sent[0].contentType], ['9', 'gallery', 'chart.png', 'image/png']);
+    assert.deepEqual(sent[0].bytes, Buffer.from(png));
+    const again = await call(client, 'create_image', { uploaded_to: 9, upload_id: slot.upload_id });
+    assert.equal(again.error, true);
+    assert.match(again.text, /Upload slot not found/);
+  } finally {
+    await client.close();
+  }
+});
+
+test('create_image refuses a mixed source or a non-image upload and keeps the slot', async () => {
+  const client = await session();
+  try {
+    const slot = await stage(client, 'notes.txt', 'not an image');
+    const before = images.length;
+    const mixed = await call(client, 'create_image', { uploaded_to: 1, upload_id: slot.upload_id, url: 'https://example.com/a.png' });
+    assert.equal(mixed.error, true);
+    assert.match(mixed.text, /exactly one of upload_id, file_path or url/);
+    const none = await call(client, 'create_image', { uploaded_to: 1 });
+    assert.equal(none.error, true);
+    assert.match(none.text, /exactly one of upload_id, file_path or url/);
+    const refused = await call(client, 'create_image', { uploaded_to: 1, upload_id: slot.upload_id });
+    assert.equal(refused.error, true);
+    assert.match(refused.text, /Supported image formats.*Nothing was uploaded; the upload slot can be used again/);
+    assert.equal(images.length, before, 'nothing sent to BookStack');
+    const attached = await call(client, 'create_file_attachment', { uploaded_to: 1, upload_id: slot.upload_id });
+    assert.equal(attached.error, false, attached.text);
   } finally {
     await client.close();
   }

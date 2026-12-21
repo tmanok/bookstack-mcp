@@ -4,7 +4,7 @@ import { Semaphore } from './util/semaphore.js';
 import { countWords, stripHtml } from './util/word-count.js';
 import { BookStackRateLimitError, rateLimitedAdapter } from './util/rate-limit.js';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { MAX_IMAGE_BYTES, readImageSource } from './image-source.js';
+import { MAX_IMAGE_BYTES, readImageSource, stagedImageSource } from './image-source.js';
 import { PublicError, logSafeError, safeError } from './util/safe-errors.js';
 
 // BookStack resolves {created_by:X}/{updated_by:X}/{owned_by:X} by user SLUG, with 'me'
@@ -819,13 +819,18 @@ export class BookStackClient {
     return (await this.client.get('/image-gallery', { params })).data;
   }
 
-  async createImage(data: { file_path?: string; url?: string; name?: string; uploaded_to: number }): Promise<any> {
+  /** `file` is a file already staged through an upload slot; source policy does not apply to it. */
+  async createImage(data: {
+    file_path?: string; url?: string; file?: { bytes: Buffer; fileName: string }; name?: string; uploaded_to: number
+  }): Promise<any> {
     if (!this.enableWrite) throw new PublicError('Write operations are disabled. Set BOOKSTACK_ENABLE_WRITE=true to enable.');
     if (!Number.isInteger(data.uploaded_to) || data.uploaded_to < 1) throw new PublicError('uploaded_to must be a positive page ID.');
-    const source = await readImageSource({ ...data,
-      allowLocalFiles: this.imageSourcePolicy.allowLocalImageFiles,
-      allowedHosts: this.imageSourcePolicy.imageAllowedHosts
-    });
+    const source = data.file
+      ? stagedImageSource(data.file)
+      : await readImageSource({ file_path: data.file_path, url: data.url,
+        allowLocalFiles: this.imageSourcePolicy.allowLocalImageFiles,
+        allowedHosts: this.imageSourcePolicy.imageAllowedHosts
+      });
     const form = new FormData();
     form.set('type', 'gallery');
     form.set('uploaded_to', String(data.uploaded_to));

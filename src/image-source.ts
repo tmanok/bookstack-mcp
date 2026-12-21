@@ -23,6 +23,20 @@ export async function readImageSource(options: ImageSourceOptions): Promise<{ by
   }
 }
 
+/**
+ * Validates a file staged through an upload slot as a gallery image. The slot keeps
+ * only the file name, so the type comes from its extension. A refusal carries HTTP 415
+ * or 413 so the upload store treats it as a rejection and keeps the slot usable.
+ */
+export function stagedImageSource(file: { bytes: Buffer; fileName: string }): { bytes: Buffer; filename: string; type: string } {
+  const type = TYPES[extname(file.fileName).toLowerCase()];
+  if (!type) throw Object.assign(new PublicError('Supported image formats: PNG, JPEG, GIF, WebP and SVG.'), { status: 415 });
+  if (!file.bytes.length || file.bytes.length > MAX_IMAGE_BYTES) {
+    throw Object.assign(new PublicError('Image must contain between 1 byte and 50 MB.'), { status: 413 });
+  }
+  return { bytes: file.bytes, filename: file.fileName, type };
+}
+
 async function loadImageSource(options: ImageSourceOptions): Promise<{ bytes: Buffer; filename: string; type: string }> {
   if (!!options.file_path === !!options.url) throw new PublicError('Provide exactly one of file_path or url.');
   let bytes: Buffer;

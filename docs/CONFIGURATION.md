@@ -134,7 +134,7 @@ Uploads accept PNG, JPEG, GIF, WebP, or SVG up to 50 MiB; BookStack may enforce 
 
 ## File upload slots
 
-Off by default. HTTP transport only, and only writer sessions get the `create_upload_slot` and `create_file_attachment` tools ([usage](TOOLS.md#attach-a-file)).
+Off by default. HTTP transport only, and only writer sessions get the `create_upload_slot` and `create_file_attachment` tools and the `upload_id` source of `create_image` ([usage](TOOLS.md#attach-a-file)). An image sent through a slot needs neither `BOOKSTACK_ALLOW_LOCAL_IMAGE_FILES` nor `BOOKSTACK_IMAGE_ALLOWED_HOSTS`.
 
 | Variable | Default | Meaning |
 |---|---|---|

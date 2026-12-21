@@ -199,7 +199,7 @@ export class UploadStore {
   }
 
   /**
-   * Attaches a staged file exactly once. The slot is claimed before anything is
+   * Uses a staged file exactly once, as an attachment or a gallery image. The slot is claimed before anything is
    * awaited, so a competing call fails instead of sending the file a second time.
    *
    * After use() fails, isRejected(error) decides what happens to the slot. A definite
@@ -212,18 +212,24 @@ export class UploadStore {
     id: string,
     owner: UploadOwner,
     use: (file: StagedFile) => Promise<T>,
-    isRejected: (error: unknown) => boolean
+    isRejected: (error: unknown) => boolean,
+    creates: 'attachment' | 'image' = 'attachment'
   ): Promise<T> {
     this.ensureOpen();
-    return this.track(this.finalizeFile(id, owner, use, isRejected));
+    return this.track(this.finalizeFile(id, owner, use, isRejected, creates));
   }
 
   private async finalizeFile<T>(
     id: string,
     owner: UploadOwner,
     use: (file: StagedFile) => Promise<T>,
-    isRejected: (error: unknown) => boolean
+    isRejected: (error: unknown) => boolean,
+    creates: 'attachment' | 'image'
   ): Promise<T> {
+    const nothing = creates === 'image' ? 'Nothing was uploaded' : 'Nothing was attached';
+    const unsure = creates === 'image'
+      ? "BookStack may or may not have created the image. Check the page's gallery images (list_images) before uploading the file again."
+      : "BookStack may or may not have created the attachment. Check the page's attachments before uploading the file again.";
     const slot = this.claim(id, owner);
     let bytes: Buffer;
     try {
@@ -241,15 +247,13 @@ export class UploadStore {
       if (isRejected(error)) {
         if (this.expired(slot)) {
           this.discard(id);
-          throw Object.assign(new PublicError(`${message} Nothing was attached; the upload slot has expired.`), statusOf(error));
+          throw Object.assign(new PublicError(`${message} ${nothing}; the upload slot has expired.`), statusOf(error));
         }
         slot.state = 'ready';
-        throw Object.assign(new PublicError(`${message} Nothing was attached; the upload slot can be used again until it expires.`), statusOf(error));
+        throw Object.assign(new PublicError(`${message} ${nothing}; the upload slot can be used again until it expires.`), statusOf(error));
       }
       this.discard(id);
-      throw Object.assign(new PublicError(
-        `${message} BookStack may or may not have created the attachment. Check the page's attachments before uploading the file again.`
-      ), statusOf(error));
+      throw Object.assign(new PublicError(`${message} ${unsure}`), statusOf(error));
     }
   }
 

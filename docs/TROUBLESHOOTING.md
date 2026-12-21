@@ -83,6 +83,8 @@ Repeat the [reader/writer verification](SETUP.md#verify-before-admitting-users) 
 
 For HTTP URL uploads, allow the **source hostname** in `BOOKSTACK_IMAGE_ALLOWED_HOSTS`, including every redirect destination. Do not supply full URLs, paths, or wildcard assumptions. Downloads never receive the BookStack token, so sources requiring it will not work automatically.
 
+For a client with a code sandbox, such as Claude, an [upload slot](TOOLS.md#attach-a-file) avoids both settings: stage the image with `create_upload_slot`, then call `create_image` with its `upload_id`. The upload URL accepts only PUT, so it can't be passed to `create_image` as a `url`.
+
 HTTP local files are disabled by default. If enabled, the absolute path must exist and be readable by the server user **inside the server/container**. Prefer a deliberately mounted directory to broad filesystem exposure. Supply exactly one source and an existing `uploaded_to` page ID. Check type and size (maximum 50 MiB; BookStack may impose less).
 
 ## Releases and HOL

@@ -726,15 +726,38 @@ function registerTools(server: McpServer, client: BookStackClient, config: BookS
     writeTool(
       "create_image",
       {
-        description: "Upload a gallery image from exactly one absolute file_path or HTTP(S) url. Server source policy applies. Returns hosted URL, thumbnails and HTML/Markdown content.",
+        description: uploads
+          ? "Upload a gallery image from exactly one source: upload_id (see create_upload_slot), an absolute file_path, or an HTTP(S) url. Server source policy applies to file_path and url. Returns hosted URL, thumbnails and HTML/Markdown content."
+          : "Upload a gallery image from exactly one absolute file_path or HTTP(S) url. Server source policy applies. Returns hosted URL, thumbnails and HTML/Markdown content.",
         inputSchema: {
           file_path: z.string().min(1).optional(),
           url: z.string().url().optional(),
+          ...(uploads ? {
+            upload_id: z.string().min(1).optional().describe("From create_upload_slot, after the image was PUT to upload_url; used once")
+          } : {}),
           name: z.string().min(1).max(180).optional(),
           uploaded_to: z.coerce.number().int().min(1).describe("Existing page ID")
         }
       },
-      async args => ({ content: [{ type: "text", text: JSON.stringify(await client.createImage(args as any)) }] })
+      (async (args: { file_path?: string; url?: string; upload_id?: string; name?: string; uploaded_to: number }, extra: { sessionId?: string }) => {
+        if (!uploads || args.upload_id === undefined) {
+          if (uploads && args.file_path === undefined && args.url === undefined) {
+            throw new PublicError("Provide exactly one of upload_id, file_path or url.");
+          }
+          return { content: [{ type: "text", text: JSON.stringify(await client.createImage(args)) }] };
+        }
+        if (args.file_path !== undefined || args.url !== undefined) {
+          throw new PublicError("Provide exactly one of upload_id, file_path or url.");
+        }
+        const image = await uploads.store.finalize(
+          args.upload_id,
+          uploadOwner(config, extra),
+          file => client.createImage({ file, name: args.name, uploaded_to: args.uploaded_to }),
+          isBookStackRejection,
+          "image"
+        );
+        return { content: [{ type: "text", text: JSON.stringify(image) }] };
+      }) as any
     );
     writeTool(
       "delete_image",
@@ -1265,22 +1288,33 @@ function registerTools(server: McpServer, client: BookStackClient, config: BookS
  * a per-request override; attaching from another session or with other credentials
  * is refused.
  */
+function uploadOwner(config: BookStackConfig, extra: { sessionId?: string }): UploadOwner {
+  if (!extra?.sessionId) throw new PublicError("File uploads need an HTTP MCP session.");
+  return { sessionId: extra.sessionId, identity: effectiveIdentity(config) };
+}
+
+/**
+ * A 4xx (429 included) is BookStack, or local validation, refusing the request:
+ * nothing was created. No response, or a 5xx, may have created it.
+ */
+function isBookStackRejection(error: unknown): boolean {
+  const status = (error as { status?: unknown })?.status;
+  return typeof status === "number" && status >= 400 && status < 500;
+}
+
 function registerUploadTools(
   writeTool: McpServer["registerTool"],
   client: BookStackClient,
   config: BookStackConfig,
   uploads: UploadContext
 ): void {
-  const ownerOf = (extra: { sessionId?: string }): UploadOwner => {
-    if (!extra?.sessionId) throw new PublicError("File uploads need an HTTP MCP session.");
-    return { sessionId: extra.sessionId, identity: effectiveIdentity(config) };
-  };
+  const ownerOf = (extra: { sessionId?: string }): UploadOwner => uploadOwner(config, extra);
   const { maxBytes, ttlMs } = uploads.store.options;
 
   writeTool(
     "create_upload_slot",
     {
-      description: `Get a one-time URL for sending a file from your code sandbox, then attach it with create_file_attachment. PUT the raw bytes (curl -sS --fail -T file URL) within ${Math.round(ttlMs / 60000)} minutes. Max ${Math.floor(maxBytes / 1048576)} MiB. Only this session can attach it.`,
+      description: `Get a one-time URL for sending a file from your code sandbox, then attach it with create_file_attachment, or add an image (PNG, JPEG, GIF, WebP, SVG) to the gallery with create_image. PUT the raw bytes (curl -sS --fail -T file URL) within ${Math.round(ttlMs / 60000)} minutes. Max ${Math.floor(maxBytes / 1048576)} MiB. Only this session can use it.`,
       inputSchema: {
         file_name: z.string().min(1).max(255).describe("File name with extension, e.g. network-diagram.pdf")
       }
@@ -1295,7 +1329,7 @@ function registerUploadTools(
           method: "PUT",
           max_bytes: maxBytes,
           expires_at: slot.expiresAt.toISOString(),
-          next: `curl -sS --fail -T '<local file>' '${uploadUrl}', then create_file_attachment with this upload_id.`
+          next: `curl -sS --fail -T '<local file>' '${uploadUrl}', then create_file_attachment, or create_image for an image, with this upload_id.`
         }) }]
       };
     }) as any
@@ -1320,12 +1354,7 @@ function registerUploadTools(
           name: args.name ?? file.fileName,
           file
         }),
-        // A 4xx (429 included) is BookStack refusing the request: nothing was created.
-        // No response, or a 5xx, may have created the attachment.
-        error => {
-          const status = (error as { status?: unknown })?.status;
-          return typeof status === "number" && status >= 400 && status < 500;
-        }
+        isBookStackRejection
       );
       return { content: [{ type: "text", text: JSON.stringify(attachment) }] };
     }) as any

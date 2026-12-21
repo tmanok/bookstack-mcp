@@ -57,7 +57,7 @@ These 24 tools appear only when [write-mode requirements](CONFIGURATION.md#crede
 | `create_shelf` / `update_shelf` / `delete_shelf` | Manage shelf metadata and book membership |
 | `create_attachment` / `update_attachment` / `delete_attachment` | Create **link** attachments, update metadata, or delete; file uploads use `create_file_attachment` |
 | `create_image` / `delete_image` | Upload gallery image bytes from a file/URL, or delete an image and thumbnails |
-| `create_upload_slot` / `create_file_attachment` | HTTP only, opt-in: get a one-time URL to send a file to, then attach it to a page ([details](#attach-a-file)) |
+| `create_upload_slot` / `create_file_attachment` | HTTP only, opt-in: get a one-time URL to send a file to, then attach it to a page or upload it as an image with `create_image` ([details](#attach-a-file)) |
 | `create_comment` / `update_comment` / `delete_comment` | Comment HTML, threaded replies, archive/unarchive (v25.11+) |
 | `restore_revision` | Put a page back to an earlier revision (v26.12+) |
 | `restore_deleted` / `permanently_delete` | Use a recycle-bin `deletion_id`; administrative permissions required |
@@ -193,6 +193,8 @@ Call `create_image` with an existing page ID and **exactly one** source:
 
 For a local stdio client, the source can instead be `"file_path": "/absolute/path/architecture.png"`. Paths are resolved on the MCP server. Uploading to a remote server does not read the user's local filesystem.
 
+When the server offers [upload slots](#attach-a-file), a client with a code sandbox can send the image there and pass `"upload_id"` as the source instead. The slot's `file_name` extension sets the image type, and the slot is used once, like a file attachment.
+
 PNG, JPEG, GIF, WebP, and SVG are supported up to 50 MiB. The response includes BookStack's hosted URL, thumbnails, and `content.html` / `content.markdown` snippets for insertion into the page. Uploading the image does not itself insert it into page source; perform a separate page update.
 
 HTTP URL sources require `BOOKSTACK_IMAGE_ALLOWED_HOSTS=images.example.com` (including every redirect destination). HTTP local files require an explicit opt-in. Source downloads never receive the BookStack token. BookStack can impose smaller upload limits. `delete_image` deletes the image and its thumbnails and can break existing page references.
@@ -212,11 +214,11 @@ For clients that can't send file bytes in a tool call, such as Claude with its c
 
 1. `create_upload_slot` with `file_name` returns `upload_id` and a one-time `upload_url`.
 2. Send the raw bytes to it: `curl -sS --fail -T report.pdf '<upload_url>'`. The response gives the byte count and SHA-256.
-3. `create_file_attachment` with `uploaded_to` (a page ID) and `upload_id`, and optionally `name`, attaches it.
+3. `create_file_attachment` with `uploaded_to` (a page ID) and `upload_id`, and optionally `name`, attaches it. For a PNG, JPEG, GIF, WebP or SVG, `create_image` with `uploaded_to` and `upload_id` adds it to the page's gallery instead ([gallery images](#upload-a-gallery-image)).
 
 - The URL takes one PUT of raw bytes. A multipart form gets 415, a second PUT 409, and a file over the limit 413. A refused, interrupted or timed-out upload discards the slot; create another.
 - Only the MCP session that created the slot, acting with the same BookStack credentials, can attach the file, and only once. Another session, a changed per-request credential, an expired slot and an unknown id all get the same "not found" answer.
-- If BookStack refuses the attachment (any 4xx, 429 included), nothing was created and the slot can be used again until it expires. If the request times out or BookStack returns a 5xx, it may have been created, so the slot is discarded and the error says to check the page's attachments before uploading again. Attachments are never retried automatically.
+- If BookStack refuses the attachment or image (any 4xx, 429 included), or `create_image` refuses a file that isn't a supported image, nothing was created and the slot can be used again until it expires. If the request times out or BookStack returns a 5xx, it may have been created, so the slot is discarded and the error says to check the page's attachments (or gallery images) before uploading again. Attachments are never retried automatically.
 - The upload URL is the only credential on the PUT, because the sandbox sends the file without the MCP session's headers. It expires with the slot and works once.
 
 ## Resources and prompts
